@@ -7,6 +7,7 @@ import queue
 import select
 import socket
 import threading
+import time
 from dataclasses import dataclass, field
 
 BOARD_SIZE = 10
@@ -14,6 +15,7 @@ BOARD_SIZE = 10
 SHIPS = {"Carrier": 5, "Battleship": 4, "Cruiser": 3,
          "Submarine": 3, "Destroyer": 2}
 MAX_MESSAGE_BYTES = 65536
+RECONNECT_SECONDS = 60
 
 
 def valid_port(text):
@@ -44,6 +46,8 @@ class Player:
     wins: int = 0
     outgoing: queue.Queue = field(default_factory=queue.Queue)
 
+    deadline: float = 0.0
+
     def occupied(self):
         return set().union(*self.ships.values()) if self.ships else set()
 
@@ -60,7 +64,8 @@ class BattleshipServer:
 
     def enqueue(self, player, message):
         """Call under lock to preserve outgoing event order."""
-        player.outgoing.put(message)
+        if not player.deadline:
+            player.outgoing.put(message)
 
     def announce(self, message):
         for player in self.players:
@@ -75,8 +80,28 @@ class BattleshipServer:
         self.enqueue(player, {"msg_type": "ERROR", "error_code": code,
                               "message": message})
 
-    def register(self, player):
+    def register(self, player, requested_id):
         with self.lock:
+            # A new connection gets its own reader/writer and queue. Copy only
+            # the preserved game data, so stale threads cannot affect it.
+            if self.state == "PAUSED":
+                old = next((p for p in self.players if p.player_id == requested_id
+                            and p.deadline > time.monotonic()), None)
+                if old is not None:
+                    for attr in ("player_id", "ships", "attacks", "hits", "misses", "sunk", "wins"):
+                        setattr(player, attr, getattr(old, attr))
+                    self.players[self.players.index(old)] = player
+                    if all(not p.deadline for p in self.players):
+                        self.state = "PLAYER_TURN"
+                    self.send_updates(None, "STATE_RESUME")
+                    print(f"[STATE_RESUME] {player.player_id}; turn={self.turn}; "
+                          f"hits={player.hits}, misses={player.misses}, sunk={player.sunk}; "
+                          f"state={self.state}", flush=True)
+                    return True
+            if requested_id in ("Player_1", "Player_2"):
+                self.error(player, "RESUME_FAILED", "No matching disconnected session.")
+                player.outgoing.put(None)
+                return False
             if len(self.players) >= 2 or self.state not in (
                     "WAITING_FOR_PLAYERS",):
                 player.outgoing.put({"msg_type": "ERROR", "error_code": "ROOM_FULL",
@@ -97,7 +122,7 @@ class BattleshipServer:
 
     def is_active(self, player):
         with self.lock:
-            return player in self.players
+            return player in self.players and not player.deadline
 
     @staticmethod
     def validate_coordinates(message):
@@ -159,11 +184,12 @@ class BattleshipServer:
             target[r][c] = "X" if result != "miss" else "o"
         return own, target
 
-    def send_updates(self, last_move):
+    def send_updates(self, last_move, kind="STATE_UPDATE"):
         for player in self.players:
             own, target = self.board_for(player)
             self.enqueue(player, {
-                "msg_type": "STATE_UPDATE", "active_player": self.turn,
+                "msg_type": kind, "active_player": self.turn,
+                "player_id": player.player_id, "paused": self.state == "PAUSED",
                 "last_move": last_move, "hits": player.hits,
                 "misses": player.misses, "ships_sunk": player.sunk,
                 "own_board": own, "target_board": target,
@@ -230,31 +256,43 @@ class BattleshipServer:
         self.turn = "Player_1"
         self.state = "WAITING_FOR_PLAYERS"
 
+    def expire_session(self, player):
+        with self.lock:
+            if player not in self.players or not player.deadline:
+                return
+            remaining = [p for p in self.players if not p.deadline]
+            winner = remaining[0].player_id if remaining else None
+            if remaining:
+                remaining[0].wins += 1
+            self.finish(winner, "reconnect_timeout")
+
     def disconnect(self, player):
         with self.lock:
-            if player not in self.players:
+            if player not in self.players or player.deadline:
+                return
+            if self.state in ("PLAYER_TURN", "EVALUATE_MOVE", "GAME_START", "PAUSED"):
+                player.deadline = time.monotonic() + RECONNECT_SECONDS
+                self.state = "PAUSED"
+                player.outgoing.put(None)
+                print(f"[TEMPORARILY_DISCONNECTED] {player.player_id}; preserving boards, "
+                      f"scores and turn={self.turn} for {RECONNECT_SECONDS} seconds", flush=True)
+                self.announce({"msg_type": "GAME_PAUSED", "player_id": player.player_id,
+                               "grace_seconds": RECONNECT_SECONDS})
+                timer = threading.Timer(RECONNECT_SECONDS, self.expire_session, args=(player,))
+                timer.daemon = True
+                timer.start()
                 return
             old_state = self.state
             self.players.remove(player)
             player.outgoing.put(None)
             print(f"[LEAVE] {player.player_id}", flush=True)
-            if old_state in ("PLAYER_TURN", "EVALUATE_MOVE", "GAME_START"):
-                # finish expects the remaining players list.
-                if self.players:
-                    self.players[0].wins += 1
-                    self.finish(self.players[0].player_id, "opponent_disconnected")
-                else:
-                    self.state = "WAITING_FOR_PLAYERS"
-            elif old_state == "SHIP_PLACEMENT":
+            if old_state == "SHIP_PLACEMENT":
                 for p in self.players:
                     p.ships.clear()
                     p.attacks.clear()
                     p.hits = p.misses = p.sunk = 0
-                self.state = "WAITING_FOR_PLAYERS"
-                self.reassign_and_notify()
-            else:
-                self.state = "WAITING_FOR_PLAYERS"
-                self.reassign_and_notify()
+            self.state = "WAITING_FOR_PLAYERS"
+            self.reassign_and_notify()
 
     def reassign_and_notify(self):
         for i, p in enumerate(self.players, 1):
@@ -263,7 +301,7 @@ class BattleshipServer:
 
     def handle_message(self, player, msg):
         with self.lock:
-            if player not in self.players:
+            if player not in self.players or player.deadline:
                 return
             if not isinstance(msg, dict):
                 self.error(player, "BAD_MESSAGE", "JSON message must be an object.")
@@ -291,7 +329,8 @@ class BattleshipServer:
                 if msg is None:
                     break
                 player.sock.sendall(json_line(msg))
-        except OSError:
+        except OSError as exc:
+            print(f"[SOCKET ERROR] {player.player_id}: {type(exc).__name__}: {exc}", flush=True)
             self.disconnect(player)
         finally:
             try:
@@ -336,8 +375,8 @@ class BattleshipServer:
                     self.handle_message(player, message)
                     if not self.is_active(player):
                         break
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            print(f"[SOCKET ERROR] {player.player_id}: {type(exc).__name__}: {exc}", flush=True)
         finally:
             self.disconnect(player)
 
@@ -372,7 +411,7 @@ class BattleshipServer:
                                          "message": "First message must be CONNECT."})
                     player.outgoing.put(None)
                     continue
-                if self.register(player):
+                if self.register(player, obj.get("player_id")):
                     threading.Thread(target=self.reader, args=(player,), daemon=True).start()
 
 

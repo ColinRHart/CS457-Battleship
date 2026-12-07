@@ -42,6 +42,7 @@ class Client:
         self.placed = 0
         self.game_started = False
         self.my_turn = False
+        self.paused = False
         self.over = False
         self.waiting_response = False
         self.error = None
@@ -67,10 +68,23 @@ class Client:
                 self.placing = False
                 self.my_turn = self.player_id == msg.get("first_turn")
                 print("\nGame started! Player_1 goes first.", flush=True)
-            elif kind == "STATE_UPDATE":
+            elif kind == "GAME_PAUSED":
+                self.paused = True
+                self.my_turn = False
+                self.waiting_response = False
+                print(f"\n[GAME_PAUSED] {msg['player_id']} disconnected; "
+                      f"waiting {msg['grace_seconds']} seconds.", flush=True)
+            elif kind in ("STATE_UPDATE", "STATE_RESUME"):
+                self.player_id = msg.get("player_id", self.player_id)
+                self.paused = msg.get("paused", False)
+                if kind == "STATE_RESUME":
+                    self.game_started = True
+                    self.placing = False
+                    print(f"\n[STATE_RESUME] {self.player_id}: game restored; "
+                          f"active turn={msg['active_player']}", flush=True)
                 self.own_board = msg.get("own_board")
                 self.target_board = msg.get("target_board")
-                self.my_turn = self.player_id == msg.get("active_player")
+                self.my_turn = not self.paused and self.player_id == msg.get("active_player")
                 last = msg.get("last_move")
                 if last:
                     print(f"\n{last['player_id']} attacked ({last['row']}, {last['col']}): "
@@ -80,12 +94,15 @@ class Client:
                       f"{msg.get('ships_sunk', 0)} ships sunk. "
                       f"{'Your turn!' if self.my_turn else 'Waiting for opponent...'}",
                       flush=True)
+                if kind == "STATE_RESUME":
+                    show_board("Restored fleet", self.own_board)
+                    show_board("Restored attacks", self.target_board)
                 self.waiting_response = False
             elif kind == "ERROR":
                 self.error = msg.get("message", "Unknown error")
                 self.waiting_response = False
                 print(f"\n[ERROR] {self.error}", flush=True)
-                if msg.get("error_code") in ("ROOM_FULL", "HANDSHAKE"):
+                if msg.get("error_code") in ("ROOM_FULL", "HANDSHAKE", "RESUME_FAILED"):
                     self.over = True
             elif kind == "GAME_OVER":
                 self.over = True
@@ -190,6 +207,10 @@ class Client:
                 player_id = self.player_id
             row, col = self.ask_coordinate("\nYOUR TURN - attack row and col: ")
             with self.cv:
+                if self.over:
+                    return
+                if self.paused or not self.my_turn:
+                    continue
                 self.error = None
                 self.waiting_response = True
             send(self.sock, {"msg_type": "MOVE", "player_id": player_id,
@@ -205,6 +226,8 @@ def main():
                         help="Server DNS hostname or IP address")
     parser.add_argument("-p", "--port", required=True, type=valid_port,
                         help="Server TCP port (1024-65535)")
+    parser.add_argument("-r", "--resume", choices=("Player_1", "Player_2"),
+                        help="Reconnect to an existing player session within 60 seconds")
     args = parser.parse_args()
     try:
         server_ip = socket.gethostbyname(args.hostname)
@@ -218,7 +241,7 @@ def main():
             sock.connect((server_ip, args.port))
             sock.settimeout(None)
             print(f"Connected to {args.hostname} ({server_ip}):{args.port}")
-            send(sock, {"msg_type": "CONNECT", "player_id": "Unassigned"})
+            send(sock, {"msg_type": "CONNECT", "player_id": args.resume or "Unassigned"})
             client = Client(sock)
             try:
                 client.run()
