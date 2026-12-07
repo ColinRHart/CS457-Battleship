@@ -21,6 +21,8 @@ TCP sends data as a stream, so messages may arrive together or in pieces. The re
 7. `ERROR`
 8. `DISCONNECT`
 9. `GAME_OVER`
+10. `GAME_PAUSED`
+11. `STATE_RESUME`
 
 ### CONNECT
 Client -> Server
@@ -121,6 +123,14 @@ Sent when the game ends.
 
 - In the lobby, the server removes the disconnected player and continues waiting.
 - During ship placement, the server clears the boards and returns the remaining player to the lobby.
-- During gameplay, the remaining player wins by forfeit.
+- During gameplay, the server pauses the game and saves both players' boards, scores and turn for 60 seconds. If the player returns, the game resumes. If the time expires, the remaining connected player wins by forfeit; if neither is connected, the game resets.
 - After the game ends, the server closes connections and resets for another game.
 
+
+## Sprint 5 Reconnection
+
+- A returning client sends CONNECT with its previous player_id (Player_1 or Player_2). New clients send Unassigned.
+- GAME_PAUSED (server to connected clients): msg_type, player_id and grace_seconds. The game rejects moves while paused.
+- STATE_RESUME (server to connected clients): same board and score fields as STATE_UPDATE, plus player_id and paused. The player sees their own board and known attacks, not hidden enemy ships.
+- An unavailable session returns ERROR with RESUME_FAILED.
+- Reconnection uses the player ID, not a password or secure token. This is intended for the controlled lab.

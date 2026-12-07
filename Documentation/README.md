@@ -1,2 +1,8 @@
 # Documentation
-This folder contains the planning and design documents for my CS 457 Battleship project. It includes the Statement of Work, communication protocol, finite state machine, concurrency design, sequence diagram, and AI implementation guidelines developed during Sprints 0–2.
+
+- sprint_0_sow.md - Original project proposal.
+- sprint_1_protocol.md - Message format and reconnection messages.
+- sprint_1_fsm.md - Game states and transitions.
+- sprint_2_concurrency.md - Threading and session recovery.
+- sequence_diagram.md - Client and server communication.
+- ai_prompts.md - AI coding constraints.

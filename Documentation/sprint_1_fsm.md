@@ -22,7 +22,7 @@ stateDiagram-v2
 
     GAME_START --> PLAYER_TURN : Player 1 starts
 
-    GAME_START --> GAME_OVER : Player disconnects / forfeit
+    GAME_START --> PAUSED : Player disconnects / save state
 
     PLAYER_TURN --> EVALUATE_MOVE : Player sends MOVE
 
@@ -34,9 +34,13 @@ stateDiagram-v2
 
     EVALUATE_MOVE --> GAME_OVER : All enemy ships sunk
 
-    PLAYER_TURN --> GAME_OVER : Player disconnects / forfeit
+    PLAYER_TURN --> PAUSED : Player disconnects / save state
 
-    EVALUATE_MOVE --> GAME_OVER : Player disconnects / forfeit
+    EVALUATE_MOVE --> PAUSED : Player disconnects / save state
+
+    PAUSED --> PAUSED : Player still disconnected / reject moves
+    PAUSED --> PLAYER_TURN : Both players connected / STATE_RESUME
+    PAUSED --> GAME_OVER : 60 second grace period expires / forfeit or cleanup
 
     GAME_OVER --> CLEANUP : Winner announced
 

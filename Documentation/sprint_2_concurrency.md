@@ -106,14 +106,14 @@ The server needs to handle players leaving the game, whether they quit normally 
 ### 5.1 Normal Disconnect
 If a player wants to quit, they send a `DISCONNECT` message.
 The server will close their connection and remove them from the game.
-If the game has already started, the other player wins by forfeit.
+If the game has already started, the server pauses the game and gives the player 60 seconds to reconnect.
 
 ### 5.2 Unexpected Disconnect
 
 A player might also lose connection because of a network problem or because their program crashes.
 The server will check for an empty response from `recv()`, which means the connection has closed.
 It will also handle socket errors such as `ConnectionResetError` and `BrokenPipeError`.
-If this happens during a game, the server will end the match and give the remaining player a win by forfeit.
+If this happens during a game, the server preserves the match for 60 seconds. If the player does not return, the remaining connected player wins by forfeit.
 The server will also handle `TimeoutError` when a timeout is configured. These errors will trigger the same disconnect handling process without crashing the server.
 
 ### 5.3 Server Cleanup
@@ -144,3 +144,7 @@ The server will continue using:
 The server will also follow the updated FSM rules for invalid ship placements, invalid attacks, and player disconnections. Invalid actions will return an `ERROR` message without changing the game state. If a player disconnects, the server will follow the correct transition depending on whether the game is waiting for players, placing ships, or already in progress.
 The main goal of this design is to allow two players to play Battleship at the same time without causing errors in the game state.
 The next document, `sequence_diagram.md`, will show how messages move between the two players and the server.
+
+## 7. Sprint 5 Reconnection
+
+The server keeps the player information in memory when a connection is lost during gameplay. Both boards, scores and the current turn are saved. A threading.Timer and a monotonic deadline give the player 60 seconds to reconnect. The server uses the game lock when changing the session state. The new connection takes over the saved player information and the server sends STATE_RESUME. The game stays paused until both players are connected. Each connection still has its own outgoing queue. If the time expires the server ends the match or resets if neither player is connected.

@@ -1,21 +1,21 @@
-Battleship — How to Run
-Requires Python 3 and three terminals.
-1. Start the server in Terminal 1:
-   ex: python server.py -p 8080
+# Battleship code
 
-2. Connect Player 1 in Terminal 2:
-   ex: python client.py -i localhost -p 8080
+## How to run
 
-3. Connect Player 2 in Terminal 3:
-   ex: python client.py -i localhost -p 8080
+Requires Python 3 and Git. No extra Python libraries are needed.
 
-4. Each player places five ships on a 10x10 board. Enter coordinates like 3 5 and use h for horizontal or v for vertical.
+On the server:
+```bash
+python3 server.py -p 8080
+```
+On each client:
+```bash
+python3 client.py -i server.hart.edu -p 8080
+```
+Run these commands from the code directory. The hostname resolves in the CML lab. For local testing use localhost instead.
 
-5. Players take turns attacking until one player sinks all five enemy ships.
-Board Symbols:
-S = Ship
-X = Hit
-o = Miss
-. = Empty/Unknown
-Press Ctrl+C to quit.
-Run all commands from the folder containing server.py and client.py.
+To reconnect within 60 seconds:
+```bash
+python3 client.py -i server.hart.edu -p 8080 -r Player_1
+```
+Use Player_2 for the second player. The -h flag shows help, -i sets the hostname, -p sets the port and -r selects a saved player session.

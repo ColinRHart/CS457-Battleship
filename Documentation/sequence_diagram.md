@@ -67,8 +67,15 @@ sequenceDiagram
 
     opt Player Disconnects During Game
         P2->>S: DISCONNECT or connection lost
-        Note over S: End game and record forfeit
-        S-->>P1: GAME_OVER - Player 1 wins by forfeit
+        Note over S: Preserve game state for 60 seconds
+        S-->>P1: GAME_PAUSED
+        alt Player 2 reconnects
+            P2->>S: CONNECT - Player_2
+            S-->>P1: STATE_RESUME
+            S-->>P2: STATE_RESUME
+        else Grace period expires
+            S-->>P1: GAME_OVER - forfeit
+        end
     end
 ```
 
@@ -117,16 +124,16 @@ After every valid move, the server updates the scores and sends the new informat
 This makes sure both players receive the same score totals.
 If a player sinks all five enemy ships, the server records the winner and sends `GAME_OVER` to both players.
 The `GAME_OVER` message contains the winner and final scores.
-If a player disconects during the game, the remaining player wins by forfeit.
+If a player disconects during the game, the server pauses for 60 seconds. The remaining player wins by forfeit if the disconnected player does not return.
 
 ## 7. Connection to Sprint 1
 This diagram follows the protocol and state machine designed in Sprint 1.
 The game uses TCP connections and JSON messages ending with `\n`.
-The diagram uses the same messages from `protocol_blueprint.md`, including:
+The diagram uses the same messages from `sprint_1_protocol.md`, including:
 - `GAME_START`
 - `MOVE`
 - `STATE_UPDATE`
 - `ERROR`
 - `GAME_OVER`
-The server also follows the states from `fsm_specfication.md`.
+The server also follows the states from `sprint_1_fsm.md`.
 The purpose of this design is to show how the server controls the game, checks player moves, and keeps both clients updated throughout the match.
